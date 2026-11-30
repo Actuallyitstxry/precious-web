@@ -17,7 +17,7 @@
   // Non-secret settings only. Secrets (SETUP_TOKEN) are set with `wrangler secret put`.
   "vars": {
     // Comma-separated, no trailing slashes. Origin = scheme + host only (no path).
-    "ALLOWED_ORIGINS": "https://actuallyitstxry.github.io",
+    "ALLOWED_ORIGINS": "http://www.precioustcollections.com/",
     "MAX_UPLOAD_MB": "8"
     // Optional extras (uncomment if needed; see README):
     // "PBKDF2_ITERATIONS": "100000",                          // lower (min 10000) only if login hits the Free-plan CPU limit
