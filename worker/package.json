@@ -1,0 +1,13 @@
+{
+  "name": "precioust-cms",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Reusable Cloudflare CMS (Workers + D1 + R2) for Urus Vision clients",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:schema": "wrangler d1 execute precioust-db --remote --file=schema.sql",
+    "db:seed": "wrangler d1 execute precioust-db --remote --file=migration/seed.sql"
+  },
+  "devDependencies": { "wrangler": "^4" }
+}

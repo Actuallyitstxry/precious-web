@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "precioust-cms",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01",
+
+  // 1) Paste the database_id printed by:  npx wrangler d1 create precioust-db
+  "d1_databases": [
+    { "binding": "DB", "database_name": "precioust-db", "database_id": "22244c0e-3f02-4050-b59a-7b5772e49ec6" }
+  ],
+
+  // 2) Create with:  npx wrangler r2 bucket create precioust-images
+  "r2_buckets": [
+    { "binding": "IMAGES", "bucket_name": "precioust-images" }
+  ],
+
+  // Non-secret settings only. Secrets (SETUP_TOKEN) are set with `wrangler secret put`.
+  "vars": {
+    // Comma-separated, no trailing slashes. Origin = scheme + host only (no path).
+    "ALLOWED_ORIGINS": "https://Actuallyitstxry.github.io",
+    "MAX_UPLOAD_MB": "8"
+    // Optional extras (uncomment if needed; see README):
+    // "PBKDF2_ITERATIONS": "100000",                          // lower (min 10000) only if login hits the Free-plan CPU limit
+    // "PUBLIC_IMAGE_BASE": "https://images.yourdomain.com"    // serve photos from an R2 custom domain instead of via the Worker
+  }
+}
