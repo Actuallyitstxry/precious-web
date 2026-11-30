@@ -280,12 +280,13 @@
         <div class="field"><label for="fSizes">Sizes</label><input id="fSizes" placeholder="XS, S, M"></div>
       </div>
       <label class="check" style="margin-bottom:8px;"><input type="checkbox" id="fPublished" checked> Show this dress on the website</label>
+      <label class="check" style="margin-bottom:8px;"><input type="checkbox" id="fAvailable" checked> Available to rent (untick to show “Currently Out” on the website)</label>
 
       <div class="sec">Photos</div>
       <div class="photos" id="photoGrid"></div>
       <div class="upl">
         <input type="file" id="fUpload" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
-        <div class="hint" style="margin-top:8px;">JPG, PNG, WebP or GIF, up to 10 MB each. The first photo is the cover.</div>
+        <div class="hint" style="margin-top:8px;">JPG, PNG, WebP or GIF, up to 8 MB each (large photos are shrunk automatically). The first photo is the cover.</div>
       </div>
       <div class="field" style="margin-top:14px;"><label for="fUrls">Or paste photo links (one per line)</label><textarea id="fUrls" style="min-height:70px"></textarea></div>
 
@@ -305,16 +306,15 @@
 
 <div id="toast" role="status"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="supabase-config.js"></script>
+<script src="config.js"></script>
 <script src="initial-content.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const CFG = window.PRECIOUST_SUPABASE || {};
-  const TABLE = CFG.table || 'site_content';
-  const BUCKET = CFG.bucket || 'precioust-images';
-  let db = null, content = null, photos = [], bookings = [], busy = false;
+  const API = String(window.PRECIOUST_API || '').replace(/\/+$/, '');
+  const TOKEN_KEY = 'precioust_admin_token';
+  const MAX_UPLOAD = 8 * 1024 * 1024;
+  let content = null, photos = [], bookings = [], busy = false;
 
   /* ---------- helpers ---------- */
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -326,13 +326,23 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), type === 'err' ? 7000 : 3500);
   }
   function banner(msg, err){ const b = $('banner'); b.textContent = msg; b.className = err ? 'err' : ''; if(!msg) b.classList.add('hidden'); }
-  function configOk(){
-    return CFG.url && /^https:\/\//.test(CFG.url) && !/YOUR-/.test(CFG.url) && CFG.anonKey && !/YOUR_/.test(CFG.anonKey);
-  }
-  function client(){
-    if(!configOk()) throw new Error('Set your Supabase URL and publishable key in supabase-config.js first.');
-    if(!db) db = window.supabase.createClient(CFG.url, CFG.anonKey);
-    return db;
+  /* ---------- API (Cloudflare Worker) ---------- */
+  const getToken = () => { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } };
+  const setToken = t => { try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch {} };
+  function configOk(){ return /^(https:\/\/|http:\/\/localhost)/.test(API) && !/YOUR-/.test(API); }
+  async function api(path, { method = 'GET', body, raw, auth = true } = {}){
+    if(!configOk()) throw new Error('Set your Worker address in config.js first.');
+    const headers = {}; let payload;
+    if(auth && getToken()) headers.Authorization = 'Bearer ' + getToken();
+    if(raw){ payload = raw; headers['Content-Type'] = raw.type; }
+    else if(body !== undefined){ payload = JSON.stringify(body); headers['Content-Type'] = 'application/json'; }
+    let res;
+    try{ res = await fetch(API + path, { method, headers, body: payload, cache: 'no-store' }); }
+    catch{ throw new Error('Could not reach the server. Check your internet connection and try again.'); }
+    let data = null; try{ data = await res.json(); }catch{}
+    if(res.status === 401 && auth){ setToken(null); show(false); content = null; throw new Error((data && data.error) || 'Your session has expired. Please sign in again.'); }
+    if(!res.ok) throw new Error((data && data.error) || `Server error (${res.status}). Please try again.`);
+    return data;
   }
   const todayStr = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); };
   const defaultDays = () => Number(content?.settings?.bookingDurationDays) || 4;
@@ -341,28 +351,32 @@
 
   /* ---------- data ---------- */
   function normalize(){
-    content = content || clone(window.PRECIOUST_INITIAL_DATA);
+    content = content || clone(window.PRECIOUST_INITIAL_DATA || {});
     content.settings = content.settings || {};
     ['dresses','categories','pricingTiers','guidelineSections'].forEach(k => { if(!Array.isArray(content[k])) content[k] = []; });
     content.dresses = content.dresses.map((d,i) => ({
-      ...d, id: d.id || `dress-${i+1}`, published: d.published !== false,
+      ...d, id: d.id || `dress-${i+1}`, published: d.published !== false, available: d.available !== false,
       images: Array.isArray(d.images) ? d.images : (d.image ? [d.image] : []),
       sizes: Array.isArray(d.sizes) ? d.sizes : [],
       bookings: Array.isArray(d.bookings) ? d.bookings : []
     }));
   }
   async function load(){
-    const { data, error } = await client().from(TABLE).select('payload').eq('id',1).maybeSingle();
-    if(error) throw error;
-    if(!data){
-      content = clone(window.PRECIOUST_INITIAL_DATA);
+    content = await api('/api/admin/content');
+    if(!(content.dresses || []).length && !(content.categories || []).length){
+      content = clone(window.PRECIOUST_INITIAL_DATA || {});
       banner('Your database is connected but empty. Go to Overview and choose “Import original website content”.', false);
-    } else { content = data.payload; banner(''); }
+    } else { banner(''); }
     normalize(); renderAll();
   }
   async function save(okMsg){
-    const { error } = await client().from(TABLE).upsert({ id:1, payload:content, updated_at:new Date().toISOString() }, { onConflict:'id' });
-    if(error) throw error;
+    try{ await api('/api/admin/content', { method:'PUT', body:content }); }
+    catch(e){
+      // Nothing was saved. Re-sync with what is actually stored so the screen never shows unsaved changes as saved.
+      try{ if(getToken()){ content = await api('/api/admin/content'); normalize(); renderAll(); } }catch{}
+      throw e;
+    }
+    try{ content = await api('/api/admin/content'); normalize(); }catch{}   // confirm what was really stored
     toast(okMsg || 'Saved — your website is updated.');
     renderAll();
   }
@@ -373,17 +387,7 @@
   }
 
   /* ---------- auth ---------- */
-  async function enter(session){
-    if(!session){ show(false); return false; }
-    const { data, error } = await client().from('cms_admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
-    if(error) throw error;
-    if(!data){
-      await client().auth.signOut(); show(false);
-      throw new Error('This account is not approved as an administrator. Ask the site owner to add it to cms_admins.');
-    }
-    $('who').textContent = session.user.email || 'Administrator';
-    show(true); return true;
-  }
+  function enter(email){ $('who').textContent = email || 'Administrator'; show(true); }
   function show(inside){
     $('login').classList.toggle('hidden', inside);
     $('studio').classList.toggle('hidden', !inside);
@@ -391,12 +395,14 @@
     if(!inside) $('who').textContent = '';
   }
   $('loginForm').addEventListener('submit', e => { e.preventDefault(); guard(async () => {
-    const { error } = await client().auth.signInWithPassword({ email:$('email').value.trim(), password:$('password').value });
-    if(error) throw error;
-    const { data:{ session } } = await client().auth.getSession();
-    if(await enter(session)){ await load(); toast('Signed in.'); }
+    const r = await api('/api/auth/login', { method:'POST', auth:false, body:{ email:$('email').value.trim(), password:$('password').value } });
+    setToken(r.token); $('password').value = '';
+    enter(r.email); await load(); toast('Signed in.');
   }, $('loginBtn')); });
-  $('logoutBtn').addEventListener('click', () => guard(async () => { await client().auth.signOut(); show(false); content = null; toast('Signed out.'); }));
+  $('logoutBtn').addEventListener('click', () => guard(async () => {
+    try{ await api('/api/auth/logout', { method:'POST' }); }catch{}
+    setToken(null); show(false); content = null; toast('Signed out.');
+  }));
 
   /* ---------- tabs ---------- */
   $('tabs').addEventListener('click', e => {
@@ -460,6 +466,7 @@
     $('fPrice').value = d?.price ?? 2500;
     $('fSizes').value = (d?.sizes || []).join(', ');
     $('fPublished').checked = d ? d.published !== false : true;
+    $('fAvailable').checked = d ? d.available !== false : true;
     photos = [...(d?.images || [])]; bookings = clone(d?.bookings || []);
     $('deleteBtn').classList.toggle('hidden', !d);
     renderPhotos(); renderBookings();
@@ -482,15 +489,26 @@
   });
   $('fUrls').addEventListener('change', () => { photos = $('fUrls').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean); renderPhotos(); });
 
+  // Phone photos can be huge. Shrink big JPEG/PNG/WebP files to 2000px before upload (falls back to the original if anything fails).
+  async function prepareImage(f){
+    try{
+      if(f.type === 'image/gif' || f.size < 1.5*1024*1024 || !window.createImageBitmap) return f;
+      const bmp = await createImageBitmap(f, { imageOrientation:'from-image' });
+      const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width*scale); c.height = Math.round(bmp.height*scale);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(bmp,0,0,c.width,c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+      return blob && blob.size < f.size ? blob : f;
+    }catch{ return f; }
+  }
   async function uploadFiles(files){
-    const bucket = client().storage.from(BUCKET), out = [];
-    for(const f of files){
-      if(f.size > 10*1024*1024) throw new Error(`${f.name} is larger than 10 MB.`);
-      const safe = f.name.toLowerCase().replace(/[^a-z0-9._-]+/g,'-');
-      const path = `${Date.now()}-${crypto.randomUUID()}-${safe}`;
-      const { error } = await bucket.upload(path, f, { cacheControl:'3600', upsert:false, contentType:f.type });
-      if(error) throw error;
-      out.push(bucket.getPublicUrl(path).data.publicUrl);
+    const out = [];
+    for(const original of files){
+      if(!/^image\/(jpeg|png|webp|gif)$/.test(original.type)) throw new Error(`${original.name}: only JPG, PNG, WebP or GIF photos are allowed.`);
+      const f = await prepareImage(original);
+      if(f.size > MAX_UPLOAD) throw new Error(`${original.name} is still larger than 8 MB. Please choose a smaller photo.`);
+      const r = await api('/api/admin/upload', { method:'POST', raw:f });
+      out.push(r.url);
     }
     return out;
   }
@@ -525,7 +543,7 @@
     const d = { ...prior, id,
       name: $('fName').value.trim(), category: $('fCategory').value, colour: $('fColour').value.trim(),
       price: Number($('fPrice').value), sizes: $('fSizes').value.split(',').map(x => x.trim()).filter(Boolean),
-      images: photos, bookings: bookings.filter(b => b.start), published: $('fPublished').checked };
+      images: photos, bookings: bookings.filter(b => b.start), published: $('fPublished').checked, available: $('fAvailable').checked };
     if(!d.name) throw new Error('Please enter a dress name.');
     const i = content.dresses.findIndex(x => x.id === id);
     if(i < 0) content.dresses.unshift(d); else content.dresses[i] = d;
@@ -636,7 +654,7 @@
   /* ---------- backup ---------- */
   $('exportBtn').addEventListener('click', () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(content,null,2)], {type:'application/json'}));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ cmsVersion:2, ...content },null,2)], {type:'application/json'}));
     a.download = `precioust-backup-${todayStr()}.json`; a.click(); URL.revokeObjectURL(a.href);
   });
   let restoreData = null;
@@ -651,20 +669,27 @@
   });
   $('restoreBtn').addEventListener('click', () => {
     if(!restoreData || !confirm('Replace everything currently saved with this backup?')) return;
-    guard(async () => { content = restoreData; normalize(); await save('Backup restored.'); });
+    guard(async () => {
+      content = restoreData;
+      if(!content.cmsVersion) content.dresses.forEach(d => { d.available = true; });   // old backups: the old flag was unused, so don't mark everything unavailable
+      normalize(); await save('Backup restored.');
+    });
   });
 
   /* ---------- boot ---------- */
   (async function boot(){
     try{
-      if(!window.supabase?.createClient) throw new Error('Could not load the Supabase library. Check your internet connection.');
-      client();
-      const { data:{ session } } = await client().auth.getSession();
-      if(session && await enter(session)) await load();
+      if(!configOk()) throw new Error('Set your Worker address in config.js first.');
+      if(getToken()){
+        let me = null;
+        try{ me = await api('/api/auth/me'); }catch{ setToken(null); }
+        if(me){ enter(me.email); await load(); }
+      }
     }catch(e){ banner(e.message || String(e), true); }
   })();
 })();
 </script>
 </body>
 </html>
+
 
