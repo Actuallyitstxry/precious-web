@@ -6,7 +6,7 @@ const CATEGORIES = [
   { key: "Standard Dresses",  tagline: "Everyday rental essentials" }
 ];
 
-const PRICING_TIERS = [
+const PRICING_TIERS = [ 
   { tier: "Standard Dresses",  price: "R2 500" },
   { tier: "Premium Dresses",   price: "R3 500" },
   { tier: "Signature Dresses", price: "R4 000" },
