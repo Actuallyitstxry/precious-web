@@ -6,4 +6,3 @@ window.PRECIOUST_SUPABASE = {
   table: 'site_content',
   bucket: 'precioust-images'
 };
-
